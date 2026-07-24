@@ -8,21 +8,23 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, classification_report
 import pickle
 import os
+import urllib.parse
+import socket
+import datetime
 
-# Function to extract features from a URL (kept for testing new URLs)
 def extract_features(url):
     features = {}
     
+    parsed_url = urllib.parse.urlparse(url)
+    domain = parsed_url.netloc
+    path = parsed_url.path
+    
     # Basic URL features
     features['length_url'] = len(url)
-    features['length_hostname'] = len(url.split('/')[2]) if len(url.split('/')) > 2 else 0
+    features['length_hostname'] = len(domain)
     
     # Check if URL contains IP address
-    if len(url.split('/')) > 2:
-        hostname = url.split('/')[2]
-        features['ip'] = 1 if re.match(r'\d+\.\d+\.\d+\.\d+', hostname) else 0
-    else:
-        features['ip'] = 0
+    features['ip'] = 1 if re.search(r'\d+\.\d+\.\d+\.\d+', domain) else 0
         
     features['nb_dots'] = url.count('.')
     features['nb_hyphens'] = url.count('-')
@@ -41,22 +43,34 @@ def extract_features(url):
     features['nb_semicolumn'] = url.count(';')
     features['nb_dollar'] = url.count('$')
     features['nb_space'] = url.count(' ')
-    features['nb_www'] = 1 if 'www' in url else 0
-    features['nb_com'] = 1 if '.com' in url else 0
+    features['nb_www'] = 1 if 'www' in domain else 0
+    features['nb_com'] = 1 if '.com' in domain else 0
     features['nb_dslash'] = url.count('//')
-    features['http_in_path'] = 1 if 'http' in url.split('?')[0] else 0
-    features['https_token'] = 1 if 'https' in url else 0
+    features['http_in_path'] = 1 if 'http' in path else 0
+    features['https_token'] = 1 if 'https' in domain else 0
     
     # Ratio features
     features['ratio_digits_url'] = len(re.findall(r'\d', url)) / len(url) if len(url) > 0 else 0
+    features['ratio_digits_host'] = len(re.findall(r'\d', domain)) / len(domain) if len(domain) > 0 else 0
     
-    # Set default values for other features
-    # This is a simplified approach - in a real implementation, you would extract all 87 features
-    for col in ['ratio_digits_host', 'punycode', 'port', 'tld_in_path', 'tld_in_subdomain', 
-                'abnormal_subdomain', 'nb_subdomains', 'prefix_suffix', 'random_domain', 
-                'shortening_service', 'path_extension', 'nb_redirection', 'nb_external_redirection',
-                'length_words_raw', 'char_repeat', 'shortest_words_raw', 'shortest_word_host',
-                'shortest_word_path', 'longest_words_raw', 'longest_word_host', 'longest_word_path',
+    # More advanced domain features
+    features['nb_subdomains'] = domain.count('.')
+    features['prefix_suffix'] = 1 if '-' in domain else 0
+    
+    shorteners = ['bit.ly', 'goo.gl', 'tinyurl', 't.co', 'is.gd', 'cli.gs', 'yfrog', 'migre.me', 'ff.im']
+    features['shortening_service'] = 1 if any(short in domain for short in shorteners) else 0
+    
+    features['length_words_raw'] = len(re.findall(r'\w+', url))
+    words_host = re.findall(r'\w+', domain)
+    features['shortest_word_host'] = len(min(words_host, key=len)) if words_host else 0
+    features['longest_word_host'] = len(max(words_host, key=len)) if words_host else 0
+    
+    # Set default values for other missing features (fallback)
+    for col in ['punycode', 'port', 'tld_in_path', 'tld_in_subdomain', 
+                'abnormal_subdomain', 'random_domain', 
+                'path_extension', 'nb_redirection', 'nb_external_redirection',
+                'char_repeat', 'shortest_words_raw', 
+                'shortest_word_path', 'longest_words_raw', 'longest_word_path',
                 'avg_words_raw', 'avg_word_host', 'avg_word_path', 'phish_hints', 'domain_in_brand',
                 'brand_in_subdomain', 'brand_in_path', 'suspecious_tld', 'statistical_report',
                 'nb_hyperlinks', 'ratio_intHyperlinks', 'ratio_extHyperlinks', 'ratio_nullHyperlinks',
@@ -78,6 +92,11 @@ def extract_features(url):
         features['iframe'] = 1 if soup.find('iframe') else 0
         features['popup_window'] = 1 if 'window.open' in response.text else 0
         features['empty_title'] = 1 if not soup.title or not soup.title.text.strip() else 0
+        
+        # Check login forms
+        forms = soup.find_all('form')
+        features['login_form'] = 1 if any('login' in str(f).lower() or 'password' in str(f).lower() for f in forms) else 0
+        
     except:
         # If request fails, keep default values
         pass
